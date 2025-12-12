@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Advanced Cryptography Tool</title>
+
+  <!-- CryptoJS -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+
+  <style>
+    body { font-family: Arial, sans-serif; margin:20px; background:#f4f4f4; }
+    h1,h2 { text-align:center; color:#333 }
+    form { max-width:520px; margin:0 auto; padding:18px; background:#fff; border-radius:8px; box-shadow:0 2px 8px rgba(0,0,0,.08) }
+    label { display:block; margin:8px 0 6px; font-weight:600 }
+    input, select, button { width:100%; padding:8px; margin-bottom:10px; box-sizing:border-box; border-radius:6px; border:1px solid #ccc }
+    button { background:#007bff; color:#fff; border:none; cursor:pointer }
+    button:hover { background:#0056b3 }
+    #result { text-align:center; margin-top:14px; font-size:15px; color:green }
+    #error { text-align:center; color:red }
+    .hidden { display:none }
+    a.downloadBtn { display:inline-block; padding:10px 12px; background:#007bff; color:#fff; text-decoration:none; border-radius:6px; margin-top:8px }
+  </style>
+</head>
+<body>
+  <h1>Advanced Cryptography Tool</h1>
+
+  <div id="loginSection">
+    <h2>Login</h2>
+    <form id="loginForm" onsubmit="return false">
+      <label>Username</label>
+      <input id="username" type="text" placeholder="user">
+      <label>Password</label>
+      <input id="password" type="password" placeholder="pass">
+      <button type="button" onclick="handleLogin()">Login</button>
+      <div id="errorMessage" style="color:red; text-align:center"></div>
+    </form>
+  </div>
+
+  <div id="cryptoSection" class="hidden">
+    <h2>Cryptography Tools</h2>
+    <form id="cipherForm" onsubmit="return false">
+      <label>Select Algorithm</label>
+      <select id="algorithm">
+        <option value="caesar">Caesar Cipher</option>
+        <option value="vigenere">Vigenere Cipher</option>
+        <option value="aes">AES</option>
+        <option value="des">DES</option>
+        <option value="tripledes">Triple DES</option>
+      </select>
+
+      <label>Input Type</label>
+      <select id="inputType">
+        <option value="text">Text</option>
+        <option value="file">PDF File</option>
+      </select>
+
+      <label id="textLabel">Enter Text</label>
+      <input id="text" type="text" placeholder="Hello World">
+
+      <label id="fileLabel" style="display:none">Upload PDF</label>
+      <input id="fileInput" type="file" accept=".pdf,.enc" style="display:none">
+
+      <label>Enter Key</label>
+      <input id="key" type="text" placeholder="e.g., mysecretkey123">
+
+      <label>Action</label>
+      <select id="action">
+        <option value="encrypt">Encrypt</option>
+        <option value="decrypt">Decrypt</option>
+      </select>
+
+      <button type="button" onclick="performCipher()">Submit</button>
+    </form>
+
+    <div id="result"></div>
+    <div id="error"></div>
+
+    <div style="max-width:520px;margin:8px auto;color:#333;font-size:13px">
+      <strong>Notes</strong>
+      <ul>
+        <li>File encryption produces a base64 `.enc` file. This is normal — an encrypted file is not a readable PDF.</li>
+        <li>To restore/open the PDF you must select <em>Decrypt</em> and upload the corresponding `.enc` file with the same key you used to encrypt.</li>
+        <li>If you try to open the encrypted file as PDF it will fail — that's expected. Only the decrypted output will be a valid PDF.</li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+  // --- Login ---
+  function handleLogin() {
+    const u = document.getElementById('username').value;
+    const p = document.getElementById('password').value;
+    const em = document.getElementById('errorMessage');
+    if (u === 'user' && p === 'pass') {
+      document.getElementById('loginSection').classList.add('hidden');
+      document.getElementById('cryptoSection').classList.remove('hidden');
+      em.textContent = '';
+    } else {
+      em.textContent = 'Invalid username or password. Try: user / pass';
+    }
+  }
+
+  // Toggle fields
+  document.getElementById('inputType').addEventListener('change', function() {
+    const type = this.value;
+    document.getElementById('textLabel').style.display = type === 'text' ? 'block' : 'none';
+    document.getElementById('text').style.display = type === 'text' ? 'block' : 'none';
+    document.getElementById('fileLabel').style.display = type === 'file' ? 'block' : 'none';
+    document.getElementById('fileInput').style.display = type === 'file' ? 'block' : 'none';
+  });
+
+  // --- helpers for conversion between ArrayBuffer <-> CryptoJS WordArray / Uint8Array ---
+  function arrayBufferToWordArray(ab) {
+    const u8 = new Uint8Array(ab);
+    const words = [];
+    for (let i = 0; i < u8.length; i += 4) {
+      words.push(
+        ((u8[i]     || 0) << 24) |
+        ((u8[i + 1] || 0) << 16) |
+        ((u8[i + 2] || 0) << 8)  |
+        ((u8[i + 3] || 0))
+      );
+    }
+    return CryptoJS.lib.WordArray.create(words, u8.length);
+  }
+
+  function wordArrayToUint8Array(wordArray) {
+    const len = wordArray.sigBytes;
+    const words = wordArray.words;
+    const u8 = new Uint8Array(len);
+    let offset = 0;
+    for (let i = 0; i < words.length; i++) {
+      let w = words[i];
+      u8[offset++] = (w >>> 24) & 0xFF; if (offset >= len) break;
+      u8[offset++] = (w >>> 16) & 0xFF; if (offset >= len) break;
+      u8[offset++] = (w >>> 8)  & 0xFF; if (offset >= len) break;
+      u8[offset++] =  w         & 0xFF; if (offset >= len) break;
+    }
+    return u8;
+  }
+
+  function base64ToUint8Array(b64) {
+    const binary = atob(b64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  function uint8ArrayToBase64(u8) {
+    let binary = '';
+    for (let i = 0; i < u8.length; i++) binary += String.fromCharCode(u8[i]);
+    return btoa(binary);
+  }
+
+  // --- Main cipher logic ---
+  function performCipher() {
+    const algorithm = document.getElementById('algorithm').value;
+    const inputType = document.getElementById('inputType').value;
+    const action = document.getElementById('action').value;
+    const resultDiv = document.getElementById('result');
+    const errorDiv = document.getElementById('error');
+    resultDiv.innerHTML = ''; errorDiv.innerHTML = '';
+
+    let text = document.getElementById('text').value;
+    let key = document.getElementById('key').value;
+
+    // Basic validation for text-mode
+    if (inputType === 'text') {
+      if (!text) { errorDiv.textContent = 'Please enter text'; return; }
+      // Keep existing simple text ciphers working (Caesar / Vigenere)
+      if (algorithm === 'caesar') {
+        const shift = parseInt(key || '3', 10);
+        if (isNaN(shift)) { errorDiv.textContent = 'Caesar shift must be a number'; return; }
+        resultDiv.innerHTML = `<p>Result: ${caesarCipher(text, shift, action)}</p>`;
+        return;
+      }
+      if (algorithm === 'vigenere') {
+        if (!key || !/^[A-Za-z]+$/.test(key)) { errorDiv.textContent = 'Vigenere key must be alphabetic'; return; }
+        resultDiv.innerHTML = `<p>Result: ${vigenereCipher(text, key.toUpperCase(), action)}</p>`;
+        return;
+      }
+      // AES/DES/TripleDES for text use CryptoJS directly (same as before)
+      try {
+        if (algorithm === 'aes') {
+          if (!key || key.length < 16) { errorDiv.textContent = 'AES key must be at least 16 characters'; return; }
+          if (action === 'encrypt') resultDiv.innerHTML = `<p>Result: ${CryptoJS.AES.encrypt(text, key).toString()}</p>`;
+          else {
+            const dec = CryptoJS.AES.decrypt(text, key).toString(CryptoJS.enc.Utf8);
+            if (!dec) throw new Error('AES decrypt failed');
+            resultDiv.innerHTML = `<p>Result: ${dec}</p>`;
+          }
+          return;
+        }
+        if (algorithm === 'des') {
+          if (!key || key.length !== 8) { errorDiv.textContent = 'DES key must be exactly 8 chars'; return; }
+          if (action === 'encrypt') resultDiv.innerHTML = `<p>Result: ${CryptoJS.DES.encrypt(text, key).toString()}</p>`;
+          else {
+            const dec = CryptoJS.DES.decrypt(text, key).toString(CryptoJS.enc.Utf8);
+            if (!dec) throw new Error('DES decrypt failed');
+            resultDiv.innerHTML = `<p>Result: ${dec}</p>`;
+          }
+          return;
+        }
+        if (algorithm === 'tripledes') {
+          if (!key || key.length < 24) { errorDiv.textContent = 'TripleDES key must be at least 24 chars'; return; }
+          if (action === 'encrypt') resultDiv.innerHTML = `<p>Result: ${CryptoJS.TripleDES.encrypt(text, key).toString()}</p>`;
+          else {
+            const dec = CryptoJS.TripleDES.decrypt(text, key).toString(CryptoJS.enc.Utf8);
+            if (!dec) throw new Error('TripleDES decrypt failed');
+            resultDiv.innerHTML = `<p>Result: ${dec}</p>`;
+          }
+          return;
+        }
+      } catch (e) {
+        errorDiv.textContent = 'Error: ' + e.message;
+        console.error(e);
+        return;
+      }
+    } // end text-mode
+
+    // --- File mode: only AES/DES/TripleDES are supported for binary files in this UI ---
+    if (inputType === 'file') {
+      const fileElem = document.getElementById('fileInput');
+      const file = fileElem.files[0];
+      if (!file) { errorDiv.textContent = 'Please select a PDF file (for encrypt) or .enc file (for decrypt)'; return; }
+
+      // Caesar/Vigenere not supported for files
+      if (algorithm === 'caesar' || algorithm === 'vigenere') {
+        errorDiv.textContent = 'File operations are not supported for Caesar/Vigenere. Use AES/DES/TripleDES.';
+        return;
+      }
+
+      // Key validation on algorithms
+      if (algorithm === 'aes' && (!key || key.length < 16)) { errorDiv.textContent = 'AES key must be at least 16 chars'; return; }
+      if (algorithm === 'des' && (!key || key.length !== 8)) { errorDiv.textContent = 'DES key must be exactly 8 chars'; return; }
+      if (algorithm === 'tripledes' && (!key || key.length < 24)) { errorDiv.textContent = 'TripleDES key must be at least 24 chars'; return; }
+
+      const reader = new FileReader();
+
+      if (action === 'encrypt') {
+        // read binary PDF, convert to WordArray, encrypt and save base64 text (.enc)
+        reader.onload = function(evt) {
+          try {
+            const ab = evt.target.result;
+            const wa = arrayBufferToWordArray(ab);
+
+            // NOTE: using passphrase form of CryptoJS here (automatic OpenSSL KDF).
+            const encrypted = (algorithm === 'aes') ?
+                CryptoJS.AES.encrypt(wa, key) :
+                (algorithm === 'des') ? CryptoJS.DES.encrypt(wa, key) : CryptoJS.TripleDES.encrypt(wa, key);
+
+            // encrypted.toString() gives base64 representation including salt/header used by CryptoJS
+            const encryptedBase64 = encrypted.toString();
+
+            // Save as .enc (text). Do NOT set application/pdf because this file is encrypted base64.
+            const blob = new Blob([encryptedBase64], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = file.name.replace(/\.pdf$/i, '') + '.enc';
+            a.className = 'downloadBtn';
+            a.textContent = 'Download Encrypted File (.enc)';
+            resultDiv.appendChild(a);
+            resultDiv.appendChild(document.createElement('br'));
+            resultDiv.appendChild(document.createTextNode('IMPORTANT: Do not try to open .enc as PDF. Use Decrypt with the same key to restore the PDF.'));
+          } catch (err) {
+            errorDiv.textContent = 'Encryption error: ' + err.message;
+            console.error(err);
+          }
+        };
+        reader.readAsArrayBuffer(file);
+      } else {
+        // decrypt: read .enc as text (base64 produced by CryptoJS.encrypt(...).toString())
+        reader.onload = function(evt) {
+          try {
+            const encryptedBase64 = evt.target.result.trim();
+            // Decrypt using passphrase API
+            let decryptedWA;
+            if (algorithm === 'aes') {
+              decryptedWA = CryptoJS.AES.decrypt(encryptedBase64, key);
+            } else if (algorithm === 'des') {
+              decryptedWA = CryptoJS.DES.decrypt(encryptedBase64, key);
+            } else {
+              decryptedWA = CryptoJS.TripleDES.decrypt(encryptedBase64, key);
+            }
+
+            // Convert decrypted WordArray -> Uint8Array -> Blob (PDF)
+            const u8 = wordArrayToUint8Array(decryptedWA);
+            if (!u8 || u8.length === 0) throw new Error('Decryption produced empty output — check key and file.');
+
+            const outBlob = new Blob([u8], { type: 'application/pdf' });
+            const url = URL.createObjectURL(outBlob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = file.name.replace(/\.enc$/i, '') + '.pdf';
+            a.className = 'downloadBtn';
+            a.textContent = 'Download Decrypted PDF';
+            resultDiv.appendChild(a);
+            resultDiv.appendChild(document.createElement('br'));
+            resultDiv.appendChild(document.createTextNode('If PDF doesn\'t open, check that you used the exact same key and algorithm used to encrypt.'));
+          } catch (err) {
+            errorDiv.textContent = 'Decryption error: ' + err.message;
+            console.error(err);
+          }
+        };
+        // Must read as text because encrypted file saved as base64 text
+        reader.readAsText(file);
+      }
+    } // end file-mode
+  } // end performCipher
+
+  // --- simple caesar & vigenere implementations (unchanged) ---
+  function caesarCipher(text, shift, action) {
+    let res = '';
+    shift = ((action === 'decrypt') ? -shift : shift) % 26;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c >= 'A' && c <= 'Z') res += String.fromCharCode(((c.charCodeAt(0) - 65 + shift + 26) % 26) + 65);
+      else if (c >= 'a' && c <= 'z') res += String.fromCharCode(((c.charCodeAt(0) - 97 + shift + 26) % 26) + 97);
+      else res += c;
+    }
+    return res;
+  }
+
+  function vigenereCipher(text, key, action) {
+    key = key.toUpperCase();
+    let res = '', j = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c >= 'A' && c <= 'Z') {
+        let shift = key.charCodeAt(j % key.length) - 65;
+        if (action === 'decrypt') shift = (26 - shift) % 26;
+        res += String.fromCharCode(((c.charCodeAt(0) - 65 + shift) % 26) + 65);
+        j++;
+      } else if (c >= 'a' && c <= 'z') {
+        let shift = key.charCodeAt(j % key.length) - 65;
+        if (action === 'decrypt') shift = (26 - shift) % 26;
+        res += String.fromCharCode(((c.charCodeAt(0) - 97 + shift) % 26) + 97);
+        j++;
+      } else res += c;
+    }
+    return res;
+  }
+  </script>
+</body>
+</html>
